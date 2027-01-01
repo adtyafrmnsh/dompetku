@@ -8,7 +8,7 @@ import { getUsers, saveUsers, setCurrentUser } from '../utils/storage';
 import { User } from '../types';
 import { Eye, EyeOff, Wallet, LogIn, UserPlus, FileText } from 'lucide-react';
 import { signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
-import { auth } from '../utils/firebase';
+import { auth, isPermissionDeniedError } from '../utils/firebase';
 import { dbGetUserProfile, dbSaveUserProfile } from '../utils/firebaseStorage';
 
 interface LoginViewProps {
@@ -88,20 +88,39 @@ export default function LoginView({ onLoginSuccess, onNavigateToRegister }: Logi
       const userCredential = await signInWithEmailAndPassword(auth, cleanInput, password);
       const fbUser = userCredential.user;
       
-      // Load user profile from firestore
-      let profile = await dbGetUserProfile(fbUser.uid);
+      // Load user profile from firestore (never block authenticated login on cloud errors)
+      let profile: User | null = null;
+      let cloudAllowed = true;
+      try {
+        profile = await dbGetUserProfile(fbUser.uid);
+      } catch (cloudErr) {
+        cloudAllowed = false;
+        if (!isPermissionDeniedError(cloudErr)) {
+          console.warn("Firestore profile read failed after email login; using local fallback:", cloudErr);
+        }
+      }
+
       if (!profile) {
-        // Fallback schema if document doesn't exist
-        profile = {
+        const cachedLocal = getUsers().find(u => u.id === fbUser.uid);
+        // Fallback schema if document doesn't exist or cloud read failed
+        profile = cachedLocal || {
           id: fbUser.uid,
-          username: fbUser.email?.split('@')[0] || 'pengguna',
-          email: fbUser.email || '',
-          fullName: fbUser.displayName || 'Pengguna DompetKu',
+          username: (fbUser.email?.split('@')[0] || 'pengguna').slice(0, 64),
+          email: (fbUser.email || '').slice(0, 128),
+          fullName: (fbUser.displayName || 'Pengguna DompetKu').slice(0, 128),
           avatarBg: 'bg-emerald-500',
           password: password // cache password locally for robust offline login
         };
-        // Save the fallback
-        await dbSaveUserProfile(profile);
+        if (cloudAllowed) {
+          try {
+            await dbSaveUserProfile(profile);
+          } catch (saveErr) {
+            cloudAllowed = false;
+            if (!isPermissionDeniedError(saveErr)) {
+              console.warn("Firestore profile save failed after email login; kept locally:", saveErr);
+            }
+          }
+        }
       } else if (!profile.password) {
         // preserve password locally for subsequent offline matching
         profile.password = password;
@@ -117,7 +136,7 @@ export default function LoginView({ onLoginSuccess, onNavigateToRegister }: Logi
       }
       saveUsers(updatedUsers);
 
-      setCurrentUser(profile);
+      setCurrentUser(profile, !cloudAllowed);
       onLoginSuccess(profile);
     } catch (err: any) {
       console.error("Firebase login error:", err);
@@ -144,27 +163,66 @@ export default function LoginView({ onLoginSuccess, onNavigateToRegister }: Logi
       const result = await signInWithPopup(auth, provider);
       const fbUser = result.user;
 
-      let profile = await dbGetUserProfile(fbUser.uid);
-      if (!profile) {
-        const emailVal = fbUser.email || '';
-        profile = {
-          id: fbUser.uid,
-          username: emailVal.split('@')[0] || 'user_' + Math.random().toString(36).substring(2, 6),
-          email: emailVal,
-          fullName: fbUser.displayName || 'Pengguna Google',
-          avatarBg: 'bg-emerald-500'
-        };
-        await dbSaveUserProfile(profile);
+      // Once Google authentication succeeds, always let the user in —
+      // even if Firestore read/write fails due to rules, network, or offline state.
+      let profile: User | null = null;
+      let cloudAllowed = true;
+      try {
+        profile = await dbGetUserProfile(fbUser.uid);
+      } catch (cloudErr) {
+        cloudAllowed = false;
+        if (!isPermissionDeniedError(cloudErr)) {
+          console.warn("Firestore profile read failed after Google sign-in; using local fallback:", cloudErr);
+        }
       }
 
-      setCurrentUser(profile);
+      if (!profile) {
+        const cachedLocal = getUsers().find(u => u.id === fbUser.uid);
+        const emailVal = (fbUser.email || '').slice(0, 128);
+        profile = cachedLocal || {
+          id: fbUser.uid,
+          username: (emailVal.split('@')[0] || 'user_' + Math.random().toString(36).substring(2, 6)).slice(0, 64),
+          email: emailVal,
+          fullName: (fbUser.displayName || 'Pengguna Google').slice(0, 128),
+          avatarBg: 'bg-emerald-500'
+        };
+        if (cloudAllowed) {
+          try {
+            await dbSaveUserProfile(profile);
+          } catch (saveErr) {
+            cloudAllowed = false;
+            if (!isPermissionDeniedError(saveErr)) {
+              console.warn("Firestore profile save failed after Google sign-in; kept locally:", saveErr);
+            }
+          }
+        }
+      }
+
+      // Keep local user list in sync for offline reload support
+      const updatedUsers = getUsers();
+      const existingIdx = updatedUsers.findIndex(u => u.id === profile!.id);
+      if (existingIdx === -1) {
+        updatedUsers.push(profile);
+      } else {
+        updatedUsers[existingIdx] = { ...updatedUsers[existingIdx], ...profile };
+      }
+      saveUsers(updatedUsers);
+
+      setCurrentUser(profile, !cloudAllowed);
       onLoginSuccess(profile);
     } catch (err: any) {
       console.error("Google sign-in error:", err);
-      if (err.code === 'auth/unauthorized-domain') {
-        setErrorMsg('Domain pratinjau ini belum diotorisasi di Firebase Google Sign-In. Silakan daftar menggunakan Email & Kata Sandi biasa, atau gunakan akun "demo" dengan kata sandi "demo123" untuk demo langsung.');
-      } else if (err.code !== 'auth/popup-closed-by-user') {
-        setErrorMsg('Gagal masuk menggunakan Google. Silakan coba lagi.');
+      const code = err?.code as string | undefined;
+      if (code === 'auth/unauthorized-domain') {
+        setErrorMsg('Domain pratinjau ini belum diotorisasi di Firebase Google Sign-In. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains.');
+      } else if (code === 'auth/popup-blocked') {
+        setErrorMsg('Popup login Google diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.');
+      } else if (code === 'auth/network-request-failed') {
+        setErrorMsg('Koneksi jaringan bermasalah saat menghubungi Google. Periksa internet Anda lalu coba lagi.');
+      } else if (code === 'auth/cancelled-popup-request' || code === 'auth/popup-closed-by-user') {
+        // User closed popup or triggered another popup — no alarming error needed
+      } else {
+        setErrorMsg(`Gagal masuk menggunakan Google${code ? ` (${code})` : ''}. Silakan coba lagi.`);
       }
     } finally {
       setLoading(false);

@@ -61,6 +61,18 @@ export interface FirestoreErrorInfo {
   }
 }
 
+export function isPermissionDeniedError(error: unknown): boolean {
+  if (!error) return false;
+  if (typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'permission-denied') {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes('Missing or insufficient permissions') ||
+    message.includes('permission-denied')
+  );
+}
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -78,6 +90,10 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     operationType,
     path
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (isPermissionDeniedError(error)) {
+    console.warn('Firestore Permission Warning: ', JSON.stringify(errInfo));
+  } else {
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+  }
   throw new Error(JSON.stringify(errInfo));
 }

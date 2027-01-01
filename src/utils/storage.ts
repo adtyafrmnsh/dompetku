@@ -4,7 +4,7 @@
  */
 
 import { User, Transaction, SavingsTarget } from '../types';
-import { auth } from './firebase';
+import { auth, isPermissionDeniedError } from './firebase';
 import { dbSaveUserProfile, dbSaveTransaction, dbDeleteTransaction, dbSaveTarget, dbDeleteTarget } from './firebaseStorage';
 
 // Load all users from LocalStorage
@@ -16,6 +16,33 @@ export function getUsers(): User[] {
 // Save all users
 export function saveUsers(users: User[]): void {
   localStorage.setItem('finance_users', JSON.stringify(users));
+}
+
+// --- USER AVATAR PHOTO STORAGE ---
+export function getUserAvatarPhoto(userId: string): string | undefined {
+  if (!userId) return undefined;
+  try {
+    const val = localStorage.getItem(`avatar_photo_${String(userId).toLowerCase()}`);
+    return val || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveUserAvatarPhoto(userId: string, dataUrl: string | null): boolean {
+  if (!userId) return false;
+  const key = `avatar_photo_${String(userId).toLowerCase()}`;
+  try {
+    if (dataUrl) {
+      localStorage.setItem(key, dataUrl);
+    } else {
+      localStorage.removeItem(key);
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to save profile photo to localStorage:', err);
+    return false;
+  }
 }
 
 // Current logged in user
@@ -33,18 +60,33 @@ export function getCurrentUser(): User | null {
     }
     return false;
   });
-  return found || partialUser;
+  const baseUser = found || partialUser;
+  const storedAvatar = getUserAvatarPhoto(baseUser.id);
+  return {
+    ...baseUser,
+    avatarUrl: storedAvatar || partialUser.avatarUrl || baseUser.avatarUrl,
+  };
 }
 
 // Set logged in user
-export function setCurrentUser(user: User | null): void {
+export function setCurrentUser(user: User | null, skipCloudSync = false): void {
   if (user) {
-    localStorage.setItem('finance_current_user', JSON.stringify(user));
+    // Exclude data URLs from finance_current_user to avoid duplicating large strings;
+    // custom photos live under avatar_photo_<userId>.
+    const isDataUrl = user.avatarUrl?.startsWith('data:');
+    const compactUser: User = isDataUrl
+      ? { ...user, avatarUrl: undefined }
+      : { ...user };
+    localStorage.setItem('finance_current_user', JSON.stringify(compactUser));
     
-    // Sync profile to Firestore if signed in
-    if (auth.currentUser && auth.currentUser.uid === user.id) {
-      dbSaveUserProfile(user).catch(err => {
-        console.error("Failed to sync profile update to Firestore:", err);
+    // Sync profile to Firestore if signed in and not explicitly skipped
+    if (!skipCloudSync && auth.currentUser && auth.currentUser.uid === user.id) {
+      dbSaveUserProfile(compactUser).catch(err => {
+        if (isPermissionDeniedError(err)) {
+          console.warn("Firestore rules denied profile sync; kept locally.");
+        } else {
+          console.error("Failed to sync profile update to Firestore:", err);
+        }
       });
     }
   } else {
@@ -91,7 +133,9 @@ export function saveUserTransactions(userId: string, transactions: Transaction[]
       try {
         await dbDeleteTransaction(t.id);
       } catch (e) {
-        console.error("Cloud delete sync failed:", e);
+        if (!isPermissionDeniedError(e)) {
+          console.error("Cloud delete sync failed:", e);
+        }
       }
     });
 
@@ -105,7 +149,9 @@ export function saveUserTransactions(userId: string, transactions: Transaction[]
             userId: auth.currentUser!.uid
           });
         } catch (e) {
-          console.error("Cloud save sync failed:", e);
+          if (!isPermissionDeniedError(e)) {
+            console.error("Cloud save sync failed:", e);
+          }
         }
       }
     });
@@ -139,7 +185,9 @@ export function saveUserTargets(userId: string, targets: SavingsTarget[]): void 
       try {
         await dbDeleteTarget(t.id);
       } catch (e) {
-        console.error("Cloud target delete sync failed:", e);
+        if (!isPermissionDeniedError(e)) {
+          console.error("Cloud target delete sync failed:", e);
+        }
       }
     });
 
@@ -153,7 +201,9 @@ export function saveUserTargets(userId: string, targets: SavingsTarget[]): void 
             userId: auth.currentUser!.uid
           });
         } catch (e) {
-          console.error("Cloud target save sync failed:", e);
+          if (!isPermissionDeniedError(e)) {
+            console.error("Cloud target save sync failed:", e);
+          }
         }
       }
     });

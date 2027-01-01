@@ -25,12 +25,16 @@ export async function dbSaveUserProfile(user: User): Promise<void> {
   const path = `users/${user.id}`;
   try {
     const userDocRef = doc(db, 'users', user.id);
+    const safeEmail = (user.email || '').trim().slice(0, 128);
+    const safeUsername = (user.username || safeEmail.split('@')[0] || 'pengguna').trim().slice(0, 64);
+    const safeFullName = (user.fullName || safeUsername || 'Pengguna DompetKu').trim().slice(0, 128);
+    const safeAvatarBg = (user.avatarBg || 'bg-emerald-500').slice(0, 64);
     await setDoc(userDocRef, {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      fullName: user.fullName,
-      avatarBg: user.avatarBg || 'bg-emerald-500'
+      id: String(user.id).slice(0, 128),
+      username: safeUsername,
+      email: safeEmail,
+      fullName: safeFullName,
+      avatarBg: safeAvatarBg
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);

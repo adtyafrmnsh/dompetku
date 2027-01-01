@@ -15,7 +15,8 @@ import {
   getUserTargets, 
   saveUserTargets,
   getDarkModeTheme,
-  setDarkModeTheme 
+  setDarkModeTheme,
+  getUserAvatarPhoto
 } from './utils/storage';
 
 // Import Views
@@ -32,7 +33,7 @@ import ProfileView from './components/ProfileView';
 
 // Firebase Integrations
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { auth } from './utils/firebase';
+import { auth, isPermissionDeniedError } from './utils/firebase';
 import { dbGetUserProfile, dbGetTransactions, dbGetTargets } from './utils/firebaseStorage';
 
 export default function App() {
@@ -152,23 +153,62 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
+        let profile: User | null = null;
         try {
-          const profile = await dbGetUserProfile(fbUser.uid);
-          if (profile) {
-            // Load transactions + targets and cache them in LocalStorage
-            const txs = await dbGetTransactions(fbUser.uid);
-            const tgts = await dbGetTargets(fbUser.uid);
+          profile = await dbGetUserProfile(fbUser.uid);
+        } catch (e) {
+          if (!isPermissionDeniedError(e)) {
+            console.warn("Error load cloud metadata; using fallback profile:", e);
+          }
+        }
 
+        if (profile) {
+          // Load transactions + targets independently so failures don't block login
+          try {
+            const [txs, tgts] = await Promise.all([
+              dbGetTransactions(fbUser.uid),
+              dbGetTargets(fbUser.uid),
+            ]);
             localStorage.setItem(`transactions_${fbUser.uid.toLowerCase()}`, JSON.stringify(txs));
             localStorage.setItem(`targets_${fbUser.uid.toLowerCase()}`, JSON.stringify(tgts));
-
-            setCurrentUserState(profile);
-            setCurrentUser(profile);
-            setDarkMode(getDarkModeTheme(profile.username));
-            forceRefreshChild();
+          } catch (syncErr) {
+            if (!isPermissionDeniedError(syncErr)) {
+              console.warn("Error loading cloud transactions/targets:", syncErr);
+            }
           }
-        } catch (e) {
-          console.error("Error load cloud metadata:", e);
+
+          const savedAvatar = getUserAvatarPhoto(profile.id);
+          const hydratedProfile: User = {
+            ...profile,
+            avatarUrl: savedAvatar || fbUser.photoURL || profile.avatarUrl,
+          };
+
+          setCurrentUserState(hydratedProfile);
+          setCurrentUser(hydratedProfile, true);
+          setDarkMode(getDarkModeTheme(hydratedProfile.username));
+          forceRefreshChild();
+        } else {
+          const cached = getCurrentUser();
+          const fallbackEmail = fbUser.email || cached?.email || '';
+          const savedAvatar = getUserAvatarPhoto(fbUser.uid);
+          const fallbackProfile: User = {
+            id: fbUser.uid,
+            username:
+              (cached?.id === fbUser.uid && cached.username) ||
+              fallbackEmail.split('@')[0] ||
+              'pengguna',
+            email: fallbackEmail,
+            fullName:
+              (cached?.id === fbUser.uid && cached.fullName) ||
+              fbUser.displayName ||
+              'Pengguna DompetKu',
+            avatarBg: (cached?.id === fbUser.uid && cached.avatarBg) || 'bg-emerald-500',
+            avatarUrl: savedAvatar || fbUser.photoURL || undefined,
+          };
+          setCurrentUserState(fallbackProfile);
+          setCurrentUser(fallbackProfile, true);
+          setDarkMode(getDarkModeTheme(fallbackProfile.username));
+          forceRefreshChild();
         }
       } else {
         // Safe offline transition: do not aggressively log out on initial load tick to support offline fallback and fast refresh
@@ -189,9 +229,14 @@ export default function App() {
 
   // Handle successful login or registration
   const handleAuthSuccess = (userObj: User) => {
-    setCurrentUser(userObj);
-    setCurrentUserState(userObj);
-    setDarkMode(getDarkModeTheme(userObj.username));
+    const savedAvatar = getUserAvatarPhoto(userObj.id);
+    const hydratedUser: User = {
+      ...userObj,
+      avatarUrl: savedAvatar || auth.currentUser?.photoURL || userObj.avatarUrl,
+    };
+    setCurrentUser(hydratedUser, true);
+    setCurrentUserState(hydratedUser);
+    setDarkMode(getDarkModeTheme(hydratedUser.username));
     setCurrentView('dashboard');
   };
 

@@ -10,6 +10,7 @@ export interface User {
   fullName: string;
   password?: string;
   avatarBg?: string; // Hex or tailwind class for avatar background
+  avatarUrl?: string; // Data URL or remote image URL for profile photo
 }
 
 export type TransactionType = 'income' | 'expense';

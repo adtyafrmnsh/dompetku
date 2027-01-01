@@ -40,6 +40,11 @@ export default function Sidebar({
   onToggleDarkMode 
 }: SidebarProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
+
+  React.useEffect(() => {
+    setAvatarError(false);
+  }, [user.avatarUrl]);
 
   const menuItems = [
     { id: 'dashboard' as ViewType, label: 'Dashboard', icon: BarChart3 },
@@ -119,19 +124,42 @@ export default function Sidebar({
           </div>
 
           {/* User Profile Card Snapshot */}
-          <div className="p-4 mx-3 my-4 bg-gray-50 dark:bg-slate-850/60 rounded-xl border border-gray-100/50 dark:border-slate-700/30 flex items-center gap-3">
-            <div className={`h-11 w-11 rounded-xl text-white font-bold text-lg flex items-center justify-center shadow-xs uppercase shrink-0 ${user.avatarBg || 'bg-emerald-500'}`}>
-              {user.fullName ? user.fullName.charAt(0) : user.username.charAt(0)}
-            </div>
-            <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              onViewChange('profile');
+              setIsOpen(false);
+            }}
+            className="w-[calc(100%-1.5rem)] text-left p-3.5 mx-3 my-4 bg-gray-50 hover:bg-gray-100 dark:bg-slate-900/50 dark:hover:bg-slate-700/50 rounded-xl border border-gray-100/80 dark:border-slate-700/50 flex items-center gap-3 transition cursor-pointer"
+            title="Buka Profil Saya"
+          >
+            {user.avatarUrl && !avatarError ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.fullName || user.username}
+                onError={() => setAvatarError(true)}
+                className="h-11 w-11 rounded-xl object-cover shadow-xs shrink-0 border border-gray-200/80 dark:border-slate-600/60"
+                id="sidebar-user-avatar"
+              />
+            ) : (
+              <div className={`h-11 w-11 rounded-xl text-white font-bold text-lg flex items-center justify-center shadow-xs uppercase shrink-0 ${user.avatarBg || 'bg-emerald-500'}`}>
+                {user.fullName ? user.fullName.charAt(0) : user.username.charAt(0)}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-gray-900 dark:text-white truncate" id="sidebar-user-fullname">
                 {user.fullName || user.username}
               </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+              <p className="text-xs text-gray-500 dark:text-gray-400 truncate" id="sidebar-user-username">
                 @{user.username}
               </p>
+              {user.email && (
+                <p className="text-[11px] text-gray-400 dark:text-gray-500 truncate" id="sidebar-user-email">
+                  {user.email}
+                </p>
+              )}
             </div>
-          </div>
+          </button>
 
           {/* Navigation links */}
           <nav className="px-3 space-y-1">

@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { User } from '../types';
-import { getUsers, saveUsers, setCurrentUser } from '../utils/storage';
-import { User as UserIcon, Mail, Shield, CheckCircle2, AlertCircle, LogOut } from 'lucide-react';
+import { getUsers, saveUsers, setCurrentUser, saveUserAvatarPhoto } from '../utils/storage';
+import { User as UserIcon, Mail, Shield, CheckCircle2, AlertCircle, LogOut, Camera, Trash2, Upload } from 'lucide-react';
 
 interface ProfileViewProps {
   user: User;
@@ -19,6 +19,15 @@ export default function ProfileView({ user, onProfileUpdate, onLogout }: Profile
   const [fullName, setFullName] = useState(user.fullName || '');
   const [email, setEmail] = useState(user.email || '');
   const [avatarBg, setAvatarBg] = useState(user.avatarBg || 'bg-emerald-500');
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(user.avatarUrl);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [avatarImgError, setAvatarImgError] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setAvatarUrl(user.avatarUrl);
+    setAvatarImgError(false);
+  }, [user.avatarUrl]);
 
   // Password States
   const [currentPassword, setCurrentPassword] = useState('');
@@ -41,6 +50,100 @@ export default function ProfileView({ user, onProfileUpdate, onLogout }: Profile
     'bg-slate-800'
   ];
 
+  // Resize & center-crop uploaded image to a crisp 256x256 JPEG data URL
+  const processImageFile = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
+        img.onload = () => {
+          const size = 256;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Gagal memproses gambar di browser.'));
+            return;
+          }
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = reader.result as string;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset input so selecting the same file again still triggers onChange
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setProfileMsg({ text: 'Pilih file gambar yang valid (JPG, PNG, WebP).', type: 'error' });
+      return;
+    }
+
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setProfileMsg({ text: 'Ukuran file maksimal 5 MB.', type: 'error' });
+      return;
+    }
+
+    setUploadingPhoto(true);
+    setProfileMsg({ text: '', type: '' });
+
+    try {
+      const dataUrl = await processImageFile(file);
+      const saved = saveUserAvatarPhoto(user.id, dataUrl);
+      if (!saved) {
+        setProfileMsg({ text: 'Penyimpanan penuh. Gagal menyimpan foto profil.', type: 'error' });
+        return;
+      }
+      setAvatarUrl(dataUrl);
+      setAvatarImgError(false);
+
+      const updatedUser: User = {
+        ...user,
+        fullName: fullName.trim() || user.fullName,
+        email: email.trim() || user.email,
+        avatarBg,
+        avatarUrl: dataUrl,
+      };
+      onProfileUpdate(updatedUser);
+      setProfileMsg({ text: 'Foto profil berhasil diperbarui!', type: 'success' });
+      setTimeout(() => setProfileMsg({ text: '', type: '' }), 3000);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Gagal memproses foto profil.';
+      setProfileMsg({ text: message, type: 'error' });
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    saveUserAvatarPhoto(user.id, null);
+    setAvatarUrl(undefined);
+    setAvatarImgError(false);
+    const updatedUser: User = {
+      ...user,
+      fullName: fullName.trim() || user.fullName,
+      email: email.trim() || user.email,
+      avatarBg,
+      avatarUrl: undefined,
+    };
+    onProfileUpdate(updatedUser);
+    setProfileMsg({ text: 'Foto profil dihapus. Kembali ke avatar inisial.', type: 'success' });
+    setTimeout(() => setProfileMsg({ text: '', type: '' }), 3000);
+  };
+
   const handleUpdateProfile = (e: React.FormEvent) => {
     e.preventDefault();
     setProfileMsg({ text: '', type: '' });
@@ -61,23 +164,29 @@ export default function ProfileView({ user, onProfileUpdate, onLogout }: Profile
       return;
     }
 
-    const updatedUsers = allUsers.map(u => {
-      if (u.id === user.id) {
-        const nextUser = {
-          ...u,
-          fullName: fullName.trim(),
-          email: email.trim(),
-          avatarBg: avatarBg
-        };
-        // Update storage state too
-        setCurrentUser(nextUser);
-        onProfileUpdate(nextUser);
-        return nextUser;
-      }
-      return u;
-    });
+    const existingIdx = allUsers.findIndex(u => u.id === user.id);
+    const baseUser = existingIdx >= 0 ? allUsers[existingIdx] : user;
+    const nextUserForList: User = {
+      ...baseUser,
+      fullName: fullName.trim(),
+      email: email.trim(),
+      avatarBg: avatarBg,
+    };
 
-    saveUsers(updatedUsers);
+    if (existingIdx >= 0) {
+      allUsers[existingIdx] = nextUserForList;
+    } else {
+      allUsers.push(nextUserForList);
+    }
+    saveUsers(allUsers);
+
+    const nextUserWithAvatar: User = {
+      ...nextUserForList,
+      avatarUrl,
+    };
+    setCurrentUser(nextUserWithAvatar);
+    onProfileUpdate(nextUserWithAvatar);
+
     setProfileMsg({ text: 'Profil berhasil diperbarui!', type: 'success' });
     setTimeout(() => setProfileMsg({ text: '', type: '' }), 3000);
   };
@@ -162,22 +271,84 @@ export default function ProfileView({ user, onProfileUpdate, onLogout }: Profile
               </div>
             )}
 
-            {/* Custom Interactive Avatar selection */}
-            <div className="flex flex-col items-center justify-center bg-gray-50 dark:bg-slate-850 p-4 rounded-xl gap-3 border border-gray-100 dark:border-slate-750">
-              <div className={`h-20 w-20 rounded-full font-bold text-3xl flex items-center justify-center text-white select-none uppercase shadow-md ${avatarBg}`}>
-                {fullName ? fullName.charAt(0) : user.username.charAt(0)}
-              </div>
-              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">Pilih Warna Latar Belakang Profil Anda:</span>
-              
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {avatarOptions.map(bg => (
-                  <button
-                    key={bg}
-                    type="button"
-                    onClick={() => setAvatarBg(bg)}
-                    className={`h-6.5 w-6.5 rounded-full border-2 cursor-pointer transition-all ${bg} ${avatarBg === bg ? 'border-emerald-500 scale-115 ring-2 ring-emerald-550/25' : 'border-transparent hover:scale-105'}`}
+            {/* Custom Interactive Avatar upload & color selection */}
+            <div className="flex flex-col items-center justify-center bg-gray-50 dark:bg-slate-900/50 p-5 rounded-xl gap-3 border border-gray-100 dark:border-slate-700">
+              <div className="relative group">
+                {avatarUrl && !avatarImgError ? (
+                  <img
+                    src={avatarUrl}
+                    alt={fullName || user.username}
+                    onError={() => setAvatarImgError(true)}
+                    className="h-24 w-24 rounded-full object-cover shadow-md border-2 border-white dark:border-slate-700"
                   />
-                ))}
+                ) : (
+                  <div className={`h-24 w-24 rounded-full font-bold text-3xl flex items-center justify-center text-white select-none uppercase shadow-md border-2 border-white dark:border-slate-700 ${avatarBg}`}>
+                    {fullName ? fullName.charAt(0) : user.username.charAt(0)}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingPhoto}
+                  className="absolute bottom-0 right-0 h-8 w-8 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center shadow-md border-2 border-white dark:border-slate-800 transition cursor-pointer disabled:opacity-50"
+                  title="Upload Foto Profil"
+                  aria-label="Upload Foto Profil"
+                >
+                  <Camera className="h-4 w-4" />
+                </button>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                id="profile-photo-input"
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoUpload}
+                className="hidden"
+              />
+
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  id="btn-upload-photo"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingPhoto}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{uploadingPhoto ? 'Memproses...' : avatarUrl ? 'Ganti Foto' : 'Upload Foto'}</span>
+                </button>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    id="btn-remove-photo"
+                    onClick={handleRemovePhoto}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold transition cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus Foto</span>
+                  </button>
+                )}
+              </div>
+
+              <span className="text-[11px] text-gray-400 dark:text-gray-500 text-center">
+                JPG, PNG, atau WebP (maks. 5 MB). Otomatis tampil di pojok kiri atas.
+              </span>
+
+              <div className="w-full border-t border-gray-200/70 dark:border-slate-700/70 pt-3 flex flex-col items-center gap-2">
+                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                  Warna Latar Avatar Inisial:
+                </span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {avatarOptions.map(bg => (
+                    <button
+                      key={bg}
+                      type="button"
+                      onClick={() => setAvatarBg(bg)}
+                      className={`h-6.5 w-6.5 rounded-full border-2 cursor-pointer transition-all ${bg} ${avatarBg === bg ? 'border-emerald-500 scale-115 ring-2 ring-emerald-500/25' : 'border-transparent hover:scale-105'}`}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
 
