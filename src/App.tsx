@@ -30,6 +30,8 @@ import TransaksiView from './components/TransaksiView';
 import LaporanView from './components/LaporanView';
 import TargetView from './components/TargetView';
 import ProfileView from './components/ProfileView';
+import CookieConsentBanner from './components/CookieConsentBanner';
+import { initAnalyticsIfConsented, trackPageView } from './utils/analytics';
 
 // Firebase Integrations
 import { onAuthStateChanged, signOut } from 'firebase/auth';
@@ -147,7 +149,15 @@ export default function App() {
     } else {
       setDarkMode(getDarkModeTheme());
     }
+    // Initialize Google Analytics only if the user has already accepted cookies
+    initAnalyticsIfConsented();
   }, []);
+
+  // Track anonymized virtual page views when consent has been granted
+  useEffect(() => {
+    const path = currentUserObj ? `/${currentView}` : `/${authScreen}`;
+    trackPageView(path);
+  }, [currentUserObj, currentView, authScreen]);
 
   // Set up auth state change subscription
   useEffect(() => {
@@ -355,19 +365,25 @@ export default function App() {
 
   // Display Auth screens if not logged in
   if (!currentUserObj) {
-    if (authScreen === 'register') {
-      return (
-        <RegisterView 
-          onRegisterSuccess={handleAuthSuccess} 
-          onNavigateToLogin={() => setAuthScreen('login')} 
-        />
-      );
-    }
     return (
-      <LoginView 
-        onLoginSuccess={handleAuthSuccess} 
-        onNavigateToRegister={() => setAuthScreen('register')} 
-      />
+      <>
+        {authScreen === 'register' ? (
+          <RegisterView 
+            onRegisterSuccess={handleAuthSuccess} 
+            onNavigateToLogin={() => setAuthScreen('login')} 
+          />
+        ) : (
+          <LoginView 
+            onLoginSuccess={handleAuthSuccess} 
+            onNavigateToRegister={() => setAuthScreen('register')} 
+          />
+        )}
+        <CookieConsentBanner onConsentChange={(status) => {
+          if (status === 'accepted') {
+            trackPageView(`/${authScreen}`);
+          }
+        }} />
+      </>
     );
   }
 
@@ -391,6 +407,12 @@ export default function App() {
           {renderActiveView()}
         </div>
       </main>
+
+      <CookieConsentBanner onConsentChange={(status) => {
+        if (status === 'accepted') {
+          trackPageView(`/${currentView}`);
+        }
+      }} />
     </div>
   );
 }
