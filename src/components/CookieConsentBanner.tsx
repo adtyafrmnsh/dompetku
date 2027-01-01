@@ -46,7 +46,7 @@ export default function CookieConsentBanner({ onConsentChange }: CookieConsentBa
           aria-live="polite"
           aria-label="Persetujuan cookie Google Analytics"
           id="cookie-consent-banner"
-          className="fixed bottom-4 left-4 right-4 z-50 flex justify-center pointer-events-none"
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-50 flex justify-center pointer-events-none"
         >
           <div className="pointer-events-auto w-full max-w-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border border-gray-200/80 dark:border-slate-700 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4">
             <div className="flex items-start gap-3 flex-1 min-w-0">

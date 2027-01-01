@@ -18,9 +18,9 @@ import {
   Moon, 
   Menu, 
   X, 
-  Wallet,
-  Settings
+  Wallet
 } from 'lucide-react';
+import PWAInstallButton from './PWAInstallButton';
 
 interface SidebarProps {
   currentView: ViewType;
@@ -59,8 +59,8 @@ export default function Sidebar({
   return (
     <>
       {/* Mobile Top Navbar */}
-      <header className="lg:hidden h-16 w-full flex items-center justify-between px-4 bg-white dark:bg-slate-800 border-b border-gray-100 dark:border-slate-700 sticky top-0 z-30 transition-colors">
-        <div className="flex items-center gap-2">
+      <header className="lg:hidden min-h-16 pt-safe w-full flex items-center justify-between px-4 bg-white dark:bg-slate-800 border-b border-gray-100 dark:border-slate-700 sticky top-0 z-30 transition-colors">
+        <div className="flex items-center gap-2 py-2.5">
           <div className="h-9 w-9 bg-emerald-500 rounded-lg flex items-center justify-center text-white">
             <Wallet className="h-5 w-5" />
           </div>
@@ -96,9 +96,9 @@ export default function Sidebar({
 
       {/* Main Sidebar Component (hidden on mobile, visible on desktop, slideout on mobile menu) */}
       <aside className={`
-        fixed inset-y-0 left-0 z-50 w-64 bg-white dark:bg-slate-800 border-r border-gray-100 dark:border-slate-700
-        flex flex-col justify-between transition-transform duration-350 ease-out transform
-        lg:translate-x-0 lg:static lg:h-screen lg:z-10
+        fixed inset-y-0 left-0 z-50 w-64 h-dvh overflow-y-auto overscroll-contain bg-white dark:bg-slate-800 border-r border-gray-100 dark:border-slate-700
+        flex flex-col justify-between transition-transform duration-350 ease-out transform pt-safe lg:pt-0
+        lg:translate-x-0 lg:static lg:h-dvh lg:z-10
         ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
       `}>
         <div>
@@ -191,7 +191,9 @@ export default function Sidebar({
         </div>
 
         {/* Sidebar Footer Controls & Logout */}
-        <div className="p-4 border-t border-gray-50 dark:border-slate-700/50 space-y-2">
+        <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-50 dark:border-slate-700/50 space-y-2">
+          <PWAInstallButton />
+
           {/* Theme switcher on desktop sidebar (hidden in top menu, but visible here) */}
           <button
             onClick={onToggleDarkMode}

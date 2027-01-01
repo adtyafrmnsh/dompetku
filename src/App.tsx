@@ -389,7 +389,7 @@ export default function App() {
 
   // Dashboard structure with Sidebar + Main View wrapper
   return (
-    <div className="flex flex-col lg:flex-row min-h-screen bg-gray-50 dark:bg-slate-900 transition-colors duration-200">
+    <div className="flex flex-col lg:flex-row min-h-dvh bg-gray-50 dark:bg-slate-900 transition-colors duration-200">
       
       {/* Sidebar Navigation */}
       <Sidebar 
@@ -402,7 +402,7 @@ export default function App() {
       />
 
       {/* Main Panel Content Box */}
-      <main className="flex-1 w-full p-4 lg:p-8 overflow-y-auto max-h-screen">
+      <main className="flex-1 w-full p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:p-8 lg:overflow-y-auto lg:h-dvh">
         <div className="max-w-6xl mx-auto py-2">
           {renderActiveView()}
         </div>
