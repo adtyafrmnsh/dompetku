@@ -153,6 +153,20 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
+        // Hold off auto-login if a Google user still needs to finish the mandatory password setup step
+        const hasPasswordProvider = fbUser.providerData.some(p => p.providerId === 'password');
+        const isGoogleUser = fbUser.providerData.some(p => p.providerId === 'google.com');
+        const localMatch = getUsers().find(u => u.id === fbUser.uid);
+        const activeSession = getCurrentUser();
+        if (
+          isGoogleUser &&
+          !hasPasswordProvider &&
+          !localMatch?.password &&
+          activeSession?.id !== fbUser.uid
+        ) {
+          return;
+        }
+
         let profile: User | null = null;
         try {
           profile = await dbGetUserProfile(fbUser.uid);
